@@ -14,4 +14,9 @@ object AppStatus {
     @Volatile var wifiMhz = 0
     /** capture size the dash last asked for, e.g. "800x400" */
     @Volatile var panelRequested: String? = null
+    /** elapsedRealtime of the last "start android auto", 0 when stopped. drives the head unit
+     * server hint when AA doesn't come up by itself. */
+    @Volatile var aaStartedAt = 0L
+    /** the head unit server hint was already shown for this start */
+    @Volatile var huServerHintShown = false
 }

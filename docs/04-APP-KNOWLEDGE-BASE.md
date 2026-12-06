@@ -175,6 +175,21 @@ The startup sequence reflectively creates a fake `android.net.Network` and `Wifi
   * `PARAM_SERVICE_WIFI_NETWORK` = Mapped system `Network`
   * `wifi_info` = Custom `WifiInfo` carrying a fake SSID (`"Headunit-Fake-Wifi"`).
 
+### 6.2.1. Head Unit Server Fallback (newer Android Auto builds)
+Recent Android Auto updates no longer start projection from the `WirelessStartupActivity` launch above:
+the intent is accepted but nothing connects to `:5288`. For those builds the rider starts Android Auto's
+own **head unit server** by hand (Android Auto settings → tap *Version* ~10× to enable developer
+settings → ⋮ menu → *Start head unit server*). Gearhead then listens on `127.0.0.1:5277`, the port the
+Desktop Head Unit uses.
+* `AaReceiver` runs an `aa-hu-server` thread that tries `127.0.0.1:5277` every 2 s while no session is
+  up. When it answers, the app connects **out** to it and runs the same handshake as on the inbound path
+  (the head unit always sends the version request first, whichever side opened the TCP connection).
+* Only one session at a time: both paths claim the slot through `claimSession()`.
+* If the rider taps *Exit* in AA during a head-unit-server session, polling pauses until the next
+  start, otherwise the still-running server would pull them straight back in.
+* `MainActivity` shows the steps above in a dialog if AA hasn't connected 10 s after *Start*, and from
+  *Settings → Android Auto won't start?*.
+
 ### 6.3. Service Discovery Configuration
 The embedded head-unit declares its profile via protobuf in `ServiceDiscoveryResponse`:
 * **Resolution**: `800x480` at `160 DPI`.

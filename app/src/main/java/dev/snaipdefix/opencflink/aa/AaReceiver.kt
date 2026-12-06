@@ -4,6 +4,11 @@
 // 2. launch google's WirelessStartupActivity pointed at 127.0.0.1:5288 (no vpn)
 // 3. accept the socket, do the aap version+ssl handshake, point the decoder at the encoder
 // surface, start the read loop. AA video then flows into the encoder.
+//
+// newer android auto builds ignore the WirelessStartupActivity launch, so step 2 does nothing.
+// for those the rider starts android auto's own "head unit server" (developer settings → start
+// head unit server), which listens on 127.0.0.1:5277. we poll that port in the background and,
+// once it answers, connect out to it and run the exact same handshake as the head unit.
 package dev.snaipdefix.opencflink.aa
 
 import android.content.Context
@@ -22,11 +27,19 @@ class AaReceiver(
 ) {
     companion object {
         const val PORT = 5288
+        /** android auto's developer "head unit server" (the one the desktop head unit uses) */
+        const val HU_SERVER_PORT = 5277
+        private const val HU_POLL_MS = 2000L
+        private const val HU_CONNECT_TIMEOUT_MS = 1000
     }
 
     @Volatile private var running = false
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
+    private var huServerThread: Thread? = null
+    /** set when the rider exits AA from a head unit server session; stops us reconnecting at once */
+    @Volatile private var huServerPaused = false
+    private val sessionLock = Any()
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
 
@@ -66,6 +79,7 @@ class AaReceiver(
         registerNsd()
 
         acceptThread = thread(name = "aa-accept", isDaemon = true) { acceptLoop() }
+        huServerThread = thread(name = "aa-hu-server", isDaemon = true) { huServerLoop() }
         // MainActivity triggers self mode from the foreground (AaSelfMode.trigger) because of the
         // background activity launch rules
     }
@@ -87,6 +101,7 @@ class AaReceiver(
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         acceptThread?.interrupt(); acceptThread = null
+        huServerThread?.interrupt(); huServerThread = null
         AaLog.sink = null
         log("[AA] receiver stopped")
     }
@@ -101,21 +116,70 @@ class AaReceiver(
                 break
             }
             log("[AA] <<< Android Auto connected from ${client.inetAddress?.hostAddress}")
-            if (transport != null) {
+            val t = claimSession()
+            if (t == null) {
                 log("[AA] already have a session — dropping extra connection")
                 try { client.close() } catch (_: Exception) {}
                 continue
             }
-            thread(name = "aa-session", isDaemon = true) { handleConnection(client) }
+            thread(name = "aa-session", isDaemon = true) { handleConnection(client, t, viaHuServer = false) }
         }
     }
 
-    private fun handleConnection(client: Socket) {
+    /**
+     * fallback for android auto builds that no longer start from WirelessStartupActivity: keep
+     * knocking on AA's head unit server at 127.0.0.1:5277 and connect out as soon as it is up.
+     * nothing listens there until the rider starts it in AA's developer settings, so a refused
+     * connect is the normal case and isn't logged every time.
+     */
+    private fun huServerLoop() {
+        var announced = false
+        while (running) {
+            if (transport == null && !huServerPaused) {
+                val sock = Socket()
+                val ok = try {
+                    sock.connect(java.net.InetSocketAddress("127.0.0.1", HU_SERVER_PORT), HU_CONNECT_TIMEOUT_MS)
+                    true
+                } catch (_: Exception) {
+                    try { sock.close() } catch (_: Exception) {}
+                    false
+                }
+                if (!announced) {
+                    announced = true
+                    if (!ok) log("[AA] watching for Android Auto's head unit server on :$HU_SERVER_PORT " +
+                        "(start it in Android Auto → developer settings if AA doesn't come up on its own)")
+                }
+                if (ok) {
+                    val t = claimSession()
+                    if (t == null) {
+                        try { sock.close() } catch (_: Exception) {}
+                    } else {
+                        log("[AA] >>> connected to Android Auto's head unit server on :$HU_SERVER_PORT")
+                        // runs the handshake on this thread, then returns once the read loop is going
+                        handleConnection(sock, t, viaHuServer = true)
+                    }
+                }
+            }
+            try { Thread.sleep(HU_POLL_MS) } catch (_: InterruptedException) { break }
+        }
+    }
+
+    /** reserve the single AA session slot; null if one is already in use */
+    private fun claimSession(): AapTransport? = synchronized(sessionLock) {
+        if (transport != null) null else AapTransport(videoDecoder, context).also { transport = it }
+    }
+
+    private fun handleConnection(client: Socket, t: AapTransport, viaHuServer: Boolean) {
         val conn = SocketAccessoryConnection(client)
         connection = conn
-        val t = AapTransport(videoDecoder, context)
         t.onQuit = { clean ->
             log("[AA] transport quit (clean=$clean, userExit=${t.wasUserExit})")
+            if (viaHuServer && t.wasUserExit) {
+                // the head unit server is still up after the rider taps exit; without this we'd
+                // drag them straight back into AA two seconds later. stop/start resets it.
+                huServerPaused = true
+                log("[AA] exited from Android Auto — not reconnecting to the head unit server until the next start")
+            }
             try { t.microphone?.stop("transport quit") } catch (_: Exception) {}
             t.microphone = null
             try { t.nightSender?.stop() } catch (_: Exception) {}
@@ -129,7 +193,6 @@ class AaReceiver(
             connection = null
             // keep listening, AA (or the user) can reconnect
         }
-        transport = t
 
         // present the phone's mic as the head unit's, so the assistant works. AA drives it with
         // MICROPHONE_REQUEST, see AapControl.

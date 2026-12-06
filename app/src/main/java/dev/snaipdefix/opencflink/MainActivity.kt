@@ -107,6 +107,8 @@ class MainActivity : AppCompatActivity() {
             joinAndStart(qr)
         }
         AndroidAutoService.start(this)
+        AppStatus.aaStartedAt = android.os.SystemClock.elapsedRealtime()
+        AppStatus.huServerHintShown = false
         // trigger google AA from the foreground activity (background launch rules), after giving
         // the service's :5288 server time to bind
         uiHandler.postDelayed({
@@ -323,6 +325,7 @@ class MainActivity : AppCompatActivity() {
         AaVideoBridge.onSteadyVideo = null
         BikeReconnector.cancel()   // don't auto-rejoin after a deliberate stop
         AndroidAutoService.stop(this)
+        AppStatus.aaStartedAt = 0L
         prober.stop()
         bleWakeUp?.stop()
         bleWakeUp = null
@@ -466,6 +469,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btn_aa_settings).setOnClickListener { openAndroidAutoSettings() }
+        findViewById<MaterialButton>(R.id.btn_hu_server_help).setOnClickListener { showHeadUnitServerHelp() }
 
         findViewById<MaterialButton>(R.id.btn_margins).setOnClickListener { editMargins() }
         refreshMargins()
@@ -658,6 +662,40 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_video_quality).text = "Picture quality: ${q.label}"
     }
 
+    /**
+     * newer android auto updates no longer start from our WirelessStartupActivity launch, so the
+     * start button alone does nothing. if AA hasn't connected a while after start, explain the
+     * one manual step: start android auto's head unit server. AaReceiver is already polling for
+     * it and connects on its own the moment it's up.
+     */
+    private fun maybeShowHeadUnitServerHint(aaConnected: Boolean) {
+        val started = AppStatus.aaStartedAt
+        if (aaConnected || started == 0L || AppStatus.huServerHintShown) return
+        if (!AndroidAutoService.isRunning) return
+        if (android.os.SystemClock.elapsedRealtime() - started < HU_HINT_DELAY_MS) return
+        AppStatus.huServerHintShown = true
+        LogBus.log("→ Android Auto didn't start by itself — showing the head unit server steps")
+        showHeadUnitServerHelp()
+    }
+
+    private fun showHeadUnitServerHelp() {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("Start Android Auto's head unit server")
+            .setMessage(
+                "Recent Android Auto updates don't let apps start it automatically any more. " +
+                "You need to start it by hand:\n\n" +
+                "1. Open Android Auto settings\n" +
+                "2. First time only: scroll to the bottom and tap \"Version\" about 10 times, " +
+                "then confirm to turn on developer settings\n" +
+                "3. Tap the ⋮ menu (top right) → \"Start head unit server\"\n" +
+                "4. Come back here. OpenCFLink connects on its own within a few seconds\n\n" +
+                "The server stays on until you stop it from the same menu or restart the phone."
+            )
+            .setPositiveButton("Open Android Auto settings") { _, _ -> openAndroidAutoSettings() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun openAndroidAutoSettings() {
         LogBus.log("→ opening Android Auto settings…")
         try {
@@ -764,6 +802,7 @@ class MainActivity : AppCompatActivity() {
             set(R.id.tv_stat_keys, keys, if (keys) "ready" else "—")
 
             refreshConnectButton(aa, bike)
+            maybeShowHeadUnitServerHint(aa)
 
             // dead keys are worse than no keys, so show an explanation until AA is live
             findViewById<View>(R.id.control_body).visibility = if (keys) View.VISIBLE else View.GONE
@@ -938,5 +977,7 @@ class MainActivity : AppCompatActivity() {
         @Volatile private var autoConnectDone = false
         /** survives the recreation google AA causes, so the tab doesn't jump back */
         @Volatile private var currentTab = 0
+        /** how long to wait for AA to come up by itself before showing the head unit server steps */
+        private const val HU_HINT_DELAY_MS = 10_000L
     }
 }

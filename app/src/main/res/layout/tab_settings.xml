@@ -131,6 +131,15 @@
             android:text="Needs “Add new cars to Android Auto” turned on." />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_hu_server_help"
+            style="@style/SettingButton"
+            android:text="Android Auto won't start?" />
+
+        <TextView
+            style="@style/SettingsHint"
+            android:text="Newer Android Auto versions need “Start head unit server” turned on in its developer settings. Tap for the steps." />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_check_updates"
             style="@style/SettingButton"
             android:text="Check for updates" />

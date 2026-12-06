@@ -71,6 +71,20 @@ running the screen and the wifi link.
 4. open opencflink, tap **connect**, scan the qr
 5. that's it. next time just open the app
 
+### android auto doesn't start? (newer android auto versions)
+
+recent android auto updates don't let apps start it on their own any more. if you tap connect and
+android auto never shows up, the app will pop up these steps after a few seconds:
+
+1. open **android auto settings** (settings tab → open android auto settings)
+2. first time only: scroll to the bottom and tap **version** about 10 times, then confirm to turn on
+   developer settings
+3. tap the **⋮** menu top right → **start head unit server**
+4. go back to opencflink. it connects on its own within a few seconds
+
+the head unit server stays on until you stop it from the same menu or restart the phone, so after a
+reboot you'll need to do step 3 again.
+
 ## in app screenshots
 <img src="./docs/Screenshot_20260716-172032_Open%20CfMoto.png" width="300"> <img src="./docs/Screenshot_20260716-172039_Open%20CfMoto.png" width="300">
 
@@ -87,6 +101,8 @@ running the screen and the wifi link.
 
 ## versions
 
+- **next** — works with the latest android auto update, which no longer lets apps start it: start
+  android auto's head unit server once (see above) and the app connects to it by itself
 - **v0.1.3** — first stable. 800NK Advanced touch working properly (taps, drags and pinch), dash view on the
   phone, screen margins, update check, 450SR ▲/▼ hold mappable again, lots of touch and connection
   fixes
